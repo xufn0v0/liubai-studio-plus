@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react"
-import type { PointerEvent as ReactPointerEvent } from "react"
+import type {
+  KeyboardEvent as ReactKeyboardEvent,
+  PointerEvent as ReactPointerEvent,
+} from "react"
 import { Button } from "@/components/ui/button"
 import { useI18n } from "@/i18n"
 import {
@@ -122,6 +125,46 @@ export function ColorPickerDialog({
     updateFromPointer(kind, event, true)
   }
 
+  // Keyboard equivalent of the three pointer-only controls. Arrow keys move
+  // by 1%, Shift by 10%; Home/End jump to the ends of the current channel.
+  function onKeyDown(kind: "area" | "hue" | "alpha") {
+    return (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      const step = event.shiftKey ? 0.1 : 0.01
+      let nextHue = hue
+      let nextSaturation = saturation
+      let nextValue = value
+      let nextAlpha = opacity
+      if (kind === "hue") {
+        const delta = step * 360
+        if (event.key === "ArrowLeft" || event.key === "ArrowDown") nextHue = clamp(hue - delta, 0, 360)
+        else if (event.key === "ArrowRight" || event.key === "ArrowUp") nextHue = clamp(hue + delta, 0, 360)
+        else if (event.key === "Home") nextHue = 0
+        else if (event.key === "End") nextHue = 360
+        else return
+        setHue(nextHue)
+      } else if (kind === "alpha") {
+        if (event.key === "ArrowLeft" || event.key === "ArrowDown") nextAlpha = clamp(opacity - step, 0, 1)
+        else if (event.key === "ArrowRight" || event.key === "ArrowUp") nextAlpha = clamp(opacity + step, 0, 1)
+        else if (event.key === "Home") nextAlpha = 0
+        else if (event.key === "End") nextAlpha = 1
+        else return
+        setOpacity(nextAlpha)
+      } else {
+        if (event.key === "ArrowLeft") nextSaturation = clamp(saturation - step, 0, 1)
+        else if (event.key === "ArrowRight") nextSaturation = clamp(saturation + step, 0, 1)
+        else if (event.key === "ArrowUp") nextValue = clamp(value + step, 0, 1)
+        else if (event.key === "ArrowDown") nextValue = clamp(value - step, 0, 1)
+        else if (event.key === "Home") nextSaturation = 0
+        else if (event.key === "End") nextSaturation = 1
+        else return
+        setSaturation(nextSaturation)
+        setValue(nextValue)
+      }
+      event.preventDefault()
+      emitColor(nextHue, nextSaturation, nextValue, nextAlpha)
+    }
+  }
+
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
       <DialogContent className="picker-dialog sm:max-w-md">
@@ -130,11 +173,18 @@ export function ColorPickerDialog({
         </DialogHeader>
         <div
           className="picker-area mt-4"
+          role="slider"
+          tabIndex={0}
+          aria-label={t("饱和度与明度：左右调饱和度，上下调明度")}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(saturation * 100)}
           style={{ background: `hsl(${hue.toFixed(1)},100%,50%)` }}
           onPointerDown={onDown("area")}
           onPointerMove={onMove("area")}
           onPointerUp={stopDrag}
           onPointerCancel={stopDrag}
+          onKeyDown={onKeyDown("area")}
         >
           <div className="absolute inset-0 bg-gradient-to-r from-white to-transparent" />
           <div className="absolute inset-0 bg-gradient-to-t from-black to-transparent" />
@@ -145,19 +195,33 @@ export function ColorPickerDialog({
         </div>
         <div
           className="picker-hue"
+          role="slider"
+          tabIndex={0}
+          aria-label={t("色相")}
+          aria-valuemin={0}
+          aria-valuemax={360}
+          aria-valuenow={Math.round(hue)}
           onPointerDown={onDown("hue")}
           onPointerMove={onMove("hue")}
           onPointerUp={stopDrag}
           onPointerCancel={stopDrag}
+          onKeyDown={onKeyDown("hue")}
         >
           <div className="picker-thumb" style={{ left: `${(hue / 360) * 100}%` }} />
         </div>
         <div
           className="picker-alpha"
+          role="slider"
+          tabIndex={0}
+          aria-label={t("透明度")}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(opacity * 100)}
           onPointerDown={onDown("alpha")}
           onPointerMove={onMove("alpha")}
           onPointerUp={stopDrag}
           onPointerCancel={stopDrag}
+          onKeyDown={onKeyDown("alpha")}
         >
           <div
             className="absolute inset-0"
@@ -195,6 +259,8 @@ export function ColorPickerDialog({
               key={swatch}
               type="button"
               className="size-6 rounded-md ring-1 ring-black/10"
+              aria-label={t("选择颜色 {value}", { value: swatch })}
+              title={swatch}
               style={{ background: swatch }}
               onClick={() => {
                 const [r, g, b] = rgb(swatch)

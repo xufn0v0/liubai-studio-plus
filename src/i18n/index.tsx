@@ -23,6 +23,12 @@ function readLanguage(): Language {
 
 let currentLanguage: Language = readLanguage()
 
+function syncDocumentLanguage(next: Language) {
+  if (typeof document === "undefined") return
+  document.documentElement.lang = next === "en" ? "en" : "zh-CN"
+}
+syncDocumentLanguage(currentLanguage)
+
 export function getLanguage() {
   return currentLanguage
 }
@@ -30,6 +36,7 @@ export function getLanguage() {
 export function setLanguage(next: Language) {
   if (next === currentLanguage) return
   currentLanguage = next
+  syncDocumentLanguage(next)
   try {
     localStorage.setItem(STORAGE_KEY, next)
   } catch {

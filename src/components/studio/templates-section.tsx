@@ -26,6 +26,7 @@ import type { Template } from "@/lib/types"
 import { cn } from "cn"
 
 const COLLAPSE_KEY = "liubai-template-groups-collapsed"
+const GROUP_MODE_KEY = "liubai-template-group-mode"
 const BUILTIN_GROUP_KEY = "__builtin__"
 
 function MoreIcon() {
@@ -76,11 +77,20 @@ function readCollapsed(): string[] {
   }
 }
 
+function readGroupMode(): TemplateGroupMode {
+  try {
+    const raw = localStorage.getItem(GROUP_MODE_KEY)
+    return raw === "folder" || raw === "file" ? raw : "builtin"
+  } catch {
+    return "builtin"
+  }
+}
+
 export function TemplatesSection({ studio }: { studio: StudioApi }) {
   const { actions } = studio
   const { t, language } = useI18n()
   const [dataOpen, setDataOpen] = useState(false)
-  const [groupMode, setGroupMode] = useState<TemplateGroupMode>("builtin")
+  const [groupMode, setGroupMode] = useState<TemplateGroupMode>(readGroupMode)
   const [dataText, setDataText] = useState("")
   const [dataError, setDataError] = useState("")
   const [collapsed, setCollapsed] = useState<string[]>(readCollapsed)
@@ -110,6 +120,14 @@ export function TemplatesSection({ studio }: { studio: StudioApi }) {
       // Group folding is a convenience; ignore private-mode storage failures.
     }
   }, [collapsed])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(GROUP_MODE_KEY, groupMode)
+    } catch {
+      // Grouping preference is a convenience; ignore private-mode failures.
+    }
+  }, [groupMode])
 
   useEffect(() => () => window.clearTimeout(pressTimer.current), [])
 

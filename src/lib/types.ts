@@ -134,6 +134,14 @@ export interface ImportedTemplateRecord {
   mock?: Record<string, unknown>
 }
 
+export interface ExportSettings {
+  pngWidth: number
+  videoDuration: number
+  videoFps: number
+  videoQuality: number
+  batchFormat: "images" | "videos" | "both"
+}
+
 export interface ProjectFile {
   app: string
   version: number
@@ -151,6 +159,7 @@ export interface ProjectFile {
   urlText: string
   sharer: string
   tone: Tone
+  exportSettings?: ExportSettings
   shots: Array<{
     data: string
     width: number

@@ -437,7 +437,7 @@ export function ParamControl({ studio, param }: { studio: StudioApi; param: Temp
               className="h-8 px-2 text-xs"
               onClick={() => studio.actions.setParamValue(param.key, "")}
             >
-              移除
+              {t("移除")}
             </Button>
           )}
         </div>

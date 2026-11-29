@@ -41,8 +41,16 @@ export const zhToEn: Record<string, string> = {
   "缩小（滚轮）": "Zoom out (scroll)",
   "放大（滚轮）": "Zoom in (scroll)",
   "拖拽调整窗口大小": "Drag to resize",
+  "拖拽调整窗口大小，也可用方向键调整，按住 Shift 加速": "Drag to resize, or use arrow keys (hold Shift to resize faster)",
   "界面主题：{current}（点击切换为{next}）": "Interface theme: {current} (click for {next})",
   "界面主题：{current}，点击切换为{next}": "Interface theme: {current}, click for {next}",
+  "切换到英文": "Switch to English",
+  "切换到中文": "Switch to Chinese",
+  "饱和度与明度：左右调饱和度，上下调明度": "Saturation and brightness: arrow left/right for saturation, up/down for brightness",
+  "色相": "Hue",
+  "透明度": "Opacity",
+  "选择颜色 {value}": "Choose color {value}",
+  "关闭提示": "Dismiss notification",
   "打开导出面板": "Open export panel",
   "打开导出面板：PNG / 视频 / 批量 ZIP": "Open export: PNG / video / batch ZIP",
   "撤销 (Ctrl/Cmd+Z)": "Undo (Ctrl/Cmd+Z)",
@@ -134,6 +142,8 @@ export const zhToEn: Record<string, string> = {
     "Scroll the main preview to zoom and drag to pan; Fit to window resets both zoom and position.",
   "悬浮预览可拖动标题栏移动、拖右下角调整大小、滚轮缩放，并支持最小化与全屏。":
     "The floating preview can be dragged by its title bar, resized from the bottom-right corner, zoomed by scrolling, minimized, or shown fullscreen.",
+  "悬浮预览可拖动标题栏移动、拖右下角调整大小（聚焦后可用方向键，Shift 加速）、滚轮缩放，并支持最小化与全屏。":
+    "The floating preview can be dragged by its title bar, resized from the bottom-right corner (focus it and use arrow keys, hold Shift for larger steps), zoomed by scrolling, minimized, or shown fullscreen.",
   "「模板参数」可上传本地字体：标题字体在「图文排版」组，水印字体在「水印与质感」组开启水印后上传；水印字体留空时跟随标题字体。":
     "Parameters accept local fonts: title font under Typography & layout, watermark font under Watermark & texture after enabling the watermark. An empty watermark font follows the title font.",
   "编辑内容自动存为本机草稿，刷新后可继续；项目对话框可保存或载入 JSON 项目，也可全部重置。":
@@ -495,6 +505,7 @@ export const zhToEn: Record<string, string> = {
   "预览未就绪": "Preview not ready",
   "无法读取画布尺寸": "Could not read canvas size",
   "光栅化超时": "Rasterization timed out",
+  "视频编码排队超时": "Video encoder queue timed out",
   "无法创建画布": "Could not create canvas",
   "光栅化失败（可能是滤镜或字体不受支持）": "Rasterization failed (unsupported filter or font)",
   "生成 PNG 失败": "Could not generate PNG",
@@ -542,6 +553,8 @@ export const zhToEn: Record<string, string> = {
   "没有可导入的文件": "No supported files to import",
   "未识别文件：{names}": "Unrecognized file(s): {names}",
   "字体读取失败": "Could not read the font",
+  "当前模板没有字体参数，字体已保存但不会影响当前预览或导出":
+    "The current template has no font parameter. The font is saved but won't affect the current preview or export.",
   "按内置名称自动分组": "Auto-group by built-in names",
   "已按内置名称分为 {count} 组": "Grouped into {count} groups by built-in names",
   "还没有导入模板": "No imported templates yet",

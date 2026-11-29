@@ -79,6 +79,7 @@ export function AssetsSection({ studio }: { studio: StudioApi }) {
                     variant="ghost"
                     size="icon-xs"
                     title={t("前移")}
+                    aria-label={t("前移")}
                     disabled={index === 0}
                     onClick={() => actions.moveShot(index, -1)}
                   >
@@ -89,6 +90,7 @@ export function AssetsSection({ studio }: { studio: StudioApi }) {
                     variant="ghost"
                     size="icon-xs"
                     title={t("后移")}
+                    aria-label={t("后移")}
                     disabled={index === studio.shots.length - 1}
                     onClick={() => actions.moveShot(index, 1)}
                   >
@@ -99,6 +101,7 @@ export function AssetsSection({ studio }: { studio: StudioApi }) {
                     variant="ghost"
                     size="icon-xs"
                     title={t("删除")}
+                    aria-label={t("删除")}
                     onClick={() => actions.removeShot(index)}
                   >
                     ×

@@ -554,6 +554,15 @@ body {
   z-index: 2;
 }
 
+.float-grip:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.float-grip:focus-visible::after {
+  opacity: 1;
+}
+
 .float-grip::after {
   content: "";
   position: absolute;
@@ -606,6 +615,13 @@ body {
   border-radius: 50%;
   box-shadow: 0 0 0 1px rgb(0 0 0 / 0.25), 0 2px 5px rgb(0 0 0 / 0.2);
   pointer-events: none;
+}
+
+.picker-area:focus-visible,
+.picker-hue:focus-visible,
+.picker-alpha:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 
 .picker-hue,

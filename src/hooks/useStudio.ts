@@ -216,6 +216,7 @@ export function useStudio() {
   const [progressVisible, setProgressVisible] = useState(false)
   const [exporting, setExporting] = useState(false)
   const exportAbort = useRef<AbortController | null>(null)
+  const progressHideTimer = useRef(0)
   // Subset custom fonts once per export from the *current* payload text, then
   // apply the result to every payload built during that run. Preview keeps the
   // full font so editing text never shows missing glyphs.
@@ -301,6 +302,7 @@ export function useStudio() {
   const loadedFrames = useRef(new Set<string>())
   const resizeObserver = useRef<ResizeObserver | null>(null)
   const preloadedFrames = useRef(false)
+  const preloadTimer = useRef(0)
   const shotSeq = useRef(0)
   const floatTemplate = useRef("")
   const floatLoaded = useRef(false)
@@ -516,6 +518,26 @@ export function useStudio() {
     if (Math.abs(next - floatZoom.current) < 0.001) return
     floatZoom.current = next
     fitFloat()
+    saveFloatLayout()
+  }
+
+  // Keyboard equivalent of dragging the bottom-right grip.
+  function resizeFloatBy(dx: number, dy: number) {
+    const win = floatWinRef.current
+    if (!win || floatBig || floatMin) return
+    const safe = safeInsets()
+    const maxWidth = window.innerWidth - safe.left - safe.right - 16
+    const visibleHeight = Math.max(200, window.innerHeight - safe.top - safe.bottom)
+    const current = floatSize.current ?? {
+      w: win.offsetWidth,
+      h: floatBodyRef.current?.offsetHeight ?? 0,
+    }
+    floatSize.current = {
+      w: clamp(current.w + dx, 180, Math.max(180, maxWidth)),
+      h: clamp(current.h + dy, 120, Math.max(120, visibleHeight - 40)),
+    }
+    fitFloat()
+    keepFloatInView()
     saveFloatLayout()
   }
 
@@ -757,8 +779,17 @@ export function useStudio() {
   function preloadTemplates() {
     if (preloadedFrames.current) return
     preloadedFrames.current = true
-    setTimeout(() => {
-      templates.forEach((template) => {
+    preloadTimer.current = window.setTimeout(() => {
+      const list = templatesRef.current
+      const currentIndex = Math.max(0, list.findIndex((item) => item.key === currentTplRef.current?.key))
+      // Warm up only a few neighbours. Creating an iframe for every template
+      // made startup scale linearly with the number of imported templates;
+      // any other template is still created on demand in loadPreview().
+      const neighbours = [
+        ...list.slice(currentIndex, currentIndex + 3),
+        ...list.slice(Math.max(0, currentIndex - 2), currentIndex),
+      ]
+      neighbours.forEach((template) => {
         if (!previewFrames.current.has(template.key)) ensurePreviewFrame(template)
       })
     }, 220)
@@ -1012,12 +1043,17 @@ export function useStudio() {
     if (!list.length) return
     const target = templates.find((item) => item.count >= list.length) ?? templates[templates.length - 1]
     if (target && target.key !== currentTpl?.key) {
+      const keys = new Set(target.params.map((item) => item.key))
+      const migrated: ParamValues = {}
+      keys.forEach((key) => {
+        if (key in params) migrated[key] = params[key]
+      })
       setCurrentTpl(target)
-      setParams({})
+      setParams(migrated)
       setActivePreset(null)
       setTplHint(
-      t("当前：{name} · 已按 {count} 张自动选择", { name: t(target.name), count: list.length }),
-    )
+        t("当前：{name} · 已按 {count} 张自动选择", { name: t(target.name), count: list.length }),
+      )
     }
   }
 
@@ -1220,6 +1256,13 @@ export function useStudio() {
       setColors(nextColors)
       setAlpha(result.alpha)
       setToneState(nextTone)
+      // cardBackgroundBlur from the imported theme maps to the template's
+      // non-focused card blur parameter (0–4px). Only write it when the active
+      // template actually declares that parameter.
+      if (result.blur > 0 && currentTplRef.current?.params.some((item) => item.key === "focusBlur")) {
+        setParams((current) => ({ ...current, focusBlur: Math.min(4, result.blur) }))
+        setActivePreset(null)
+      }
       setDescription(result.meta.description)
       setName(result.meta.name)
       if (result.meta.author) setAuthor(result.meta.author)
@@ -1243,7 +1286,16 @@ export function useStudio() {
 
   function updateColor(key: ColorKey, hex: string, nextAlpha: number) {
     history.record(`color:${key}`)
-    setColors((current) => ({ ...current, [key]: hex }))
+    setColors((current) => ({
+      ...current,
+      // Bake translucency into the stored hex so the preview and both export
+      // paths (which consume plain hex values) actually reflect the alpha.
+      // Mirrors how imported theme JSON handles translucent colors.
+      [key]:
+        key === "backgroundColor" || nextAlpha >= 0.999
+          ? hex
+          : composeTranslucent(current, { [key]: { hex, alpha: nextAlpha } })[key],
+    }))
     setAlpha((current) => ({ ...current, [key]: nextAlpha }))
   }
 
@@ -1395,6 +1447,7 @@ export function useStudio() {
       meta,
       tone,
       shots,
+      exportSettings: { pngWidth, videoDuration, videoFps, videoQuality, batchFormat },
     })
     downloadBlob(
       new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }),
@@ -1416,6 +1469,13 @@ export function useStudio() {
     setAuthor(loaded.meta.author)
     setSharer(loaded.meta.sharer)
     setUrlText(loaded.meta.urlText)
+    if (loaded.exportSettings) {
+      setPngWidth(loaded.exportSettings.pngWidth)
+      setVideoDuration(loaded.exportSettings.videoDuration)
+      setVideoFps(loaded.exportSettings.videoFps)
+      setVideoQuality(loaded.exportSettings.videoQuality)
+      setBatchFormat(loaded.exportSettings.batchFormat)
+    }
 
     // Projects/drafts carry every imported template so groups and deletions
     // survive reloads; older files only embed the active template.
@@ -1546,6 +1606,7 @@ export function useStudio() {
       importedCount += images.length
       sections.add("assets")
     }
+    let fontWithoutParam = false
     for (const file of fonts) {
       try {
         const dataUrl = await new Promise<string>((resolve, reject) => {
@@ -1556,16 +1617,24 @@ export function useStudio() {
           reader.readAsDataURL(file)
         })
         const declared = currentTplRef.current?.params ?? []
-        const key =
-          declared.find((item) => item.type === "font" && item.key === "titleFont")?.key ??
-          declared.find((item) => item.type === "font")?.key ??
-          "titleFont"
-        setParamValue(key, dataUrl)
+        const fontParam =
+          declared.find((item) => item.type === "font" && item.key === "titleFont") ??
+          declared.find((item) => item.type === "font")
+        // Keep the value under titleFont even when no template consumes it, so
+        // switching later to a template that declares titleFont still works.
+        // But make it explicit that it does nothing for the current template.
+        if (!fontParam) fontWithoutParam = true
+        setParamValue(fontParam?.key ?? "titleFont", dataUrl)
         importedCount += 1
-        sections.add("params")
+        if (fontParam) sections.add("params")
       } catch {
         notify(t("字体读取失败"))
       }
+    }
+    if (fontWithoutParam) {
+      const message = t("当前模板没有字体参数，字体已保存但不会影响当前预览或导出")
+      setStatus(message)
+      notify(message)
     }
     for (const text of colors) {
       // Keep the advanced JSON box in sync so users can see and re-apply what
@@ -1622,7 +1691,11 @@ export function useStudio() {
     setAuthor("")
     setSharer("")
     setUrlText("")
+    autoFitRef.current = true
+    panRef.current = { x: 0, y: 0 }
+    zoomRef.current = 1
     setZoomValue(1)
+    applyStageLayout()
     setColorStatus(t("默认"))
     setProjStatus("")
     setJsonRaw("")
@@ -1677,7 +1750,8 @@ export function useStudio() {
     exportAbort.current = null
     exportFonts.current = null
     setExporting(false)
-    setTimeout(() => setProgressVisible(false), 900)
+    window.clearTimeout(progressHideTimer.current)
+    progressHideTimer.current = window.setTimeout(() => setProgressVisible(false), 900)
   }
 
   function cancelExport() {
@@ -1739,7 +1813,15 @@ export function useStudio() {
       }
     }
     const signal = beginExport()
-    await prepareExportFonts(signal)
+    try {
+      await prepareExportFonts(signal)
+    } catch (error) {
+      setExportStatus(exportErrorMessage(error, t("批量导出失败")))
+      if (!(error instanceof ExportCancelled)) notify(t("批量导出失败"))
+      endExport()
+      schedulePreview()
+      return
+    }
     const size = Math.max(1, currentTpl.count)
     const groups: Shot[][] = []
     for (let i = 0; i < shots.length; i += size) groups.push(shots.slice(i, i + size))
@@ -1921,6 +2003,7 @@ export function useStudio() {
         meta,
         tone,
         shots,
+        exportSettings: { pngWidth, videoDuration, videoFps, videoQuality, batchFormat },
       })
       void saveDraft(data)
         .then(() => {
@@ -1931,7 +2014,7 @@ export function useStudio() {
     }, 900)
     return () => window.clearTimeout(draftTimer.current)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [templates, currentTpl, shots, params, colors, tone, name, description, author, sharer, urlText, language])
+  }, [templates, currentTpl, shots, params, colors, tone, name, description, author, sharer, urlText, language, pngWidth, videoDuration, videoFps, videoQuality, batchFormat])
 
   // Re-fit the floating preview when its window mode changes.
   useEffect(() => {
@@ -2224,6 +2307,8 @@ export function useStudio() {
       window.removeEventListener("keydown", onKeyDown)
       clearTimeout(fitTimer)
       clearTimeout(refitTimer.current)
+      window.clearTimeout(preloadTimer.current)
+      window.clearTimeout(progressHideTimer.current)
       cancelAnimationFrame(previewRaf.current)
       resizeObserver.current?.disconnect()
       wrapObserver?.disconnect()
@@ -2357,6 +2442,7 @@ export function useStudio() {
       fitZoom,
       openFloat,
       zoomFloatBy,
+      resizeFloatBy,
       setPeek,
       refreshPeek,
       fitFloat,

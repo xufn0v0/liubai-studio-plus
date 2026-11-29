@@ -1,4 +1,5 @@
 import { useRef, useState } from "react"
+import { createHistoryStack, type HistoryStack } from "@/lib/history"
 
 export interface HistoryController {
   record: (label: string) => void
@@ -8,58 +9,44 @@ export interface HistoryController {
   canRedo: boolean
 }
 
-// Consecutive edits to the same field (typing, slider dragging) collapse into
-// one history point, so undo lands on the state before the whole gesture.
 const MERGE_MS = 700
 const LIMIT = 80
 
+/** React bridge over the framework-agnostic history stack. */
 export function useHistory<S>(capture: () => S, apply: (snapshot: S) => void): HistoryController {
   const captureRef = useRef(capture)
   const applyRef = useRef(apply)
   captureRef.current = capture
   applyRef.current = apply
 
-  const pastRef = useRef<S[]>([])
-  const futureRef = useRef<S[]>([])
-  const lastRef = useRef<{ label: string; at: number } | null>(null)
-  const [version, setVersion] = useState(0)
+  const stackRef = useRef<HistoryStack | null>(null)
+  if (!stackRef.current) {
+    stackRef.current = createHistoryStack<S>({
+      capture: () => captureRef.current(),
+      apply: (snapshot) => applyRef.current(snapshot),
+      mergeMs: MERGE_MS,
+      limit: LIMIT,
+    })
+  }
+  const stack = stackRef.current
 
+  const [version, setVersion] = useState(0)
   const bump = () => setVersion((value) => value + 1)
 
   function record(label: string) {
-    const now = Date.now()
-    const last = lastRef.current
-    if (last && last.label === label && now - last.at < MERGE_MS) {
-      last.at = now
-      return
-    }
-    lastRef.current = { label, at: now }
-    pastRef.current.push(captureRef.current())
-    if (pastRef.current.length > LIMIT) pastRef.current.shift()
-    futureRef.current = []
-    bump()
+    if (stack.record(label)) bump()
   }
 
   function undo() {
-    const previous = pastRef.current.pop()
-    if (previous === undefined) return false
-    futureRef.current.push(captureRef.current())
-    if (futureRef.current.length > LIMIT) futureRef.current.shift()
-    lastRef.current = null
-    applyRef.current(previous)
-    bump()
-    return true
+    const changed = stack.undo()
+    if (changed) bump()
+    return changed
   }
 
   function redo() {
-    const next = futureRef.current.pop()
-    if (next === undefined) return false
-    pastRef.current.push(captureRef.current())
-    if (pastRef.current.length > LIMIT) pastRef.current.shift()
-    lastRef.current = null
-    applyRef.current(next)
-    bump()
-    return true
+    const changed = stack.redo()
+    if (changed) bump()
+    return changed
   }
 
   // Reading version keeps canUndo / canRedo reactive after stack mutations.
@@ -69,7 +56,7 @@ export function useHistory<S>(capture: () => S, apply: (snapshot: S) => void): H
     record,
     undo,
     redo,
-    canUndo: pastRef.current.length > 0,
-    canRedo: futureRef.current.length > 0,
+    canUndo: stack.canUndo(),
+    canRedo: stack.canRedo(),
   }
 }

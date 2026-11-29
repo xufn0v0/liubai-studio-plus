@@ -65,8 +65,9 @@
 - **WebKit / iOS 适配**：SVG 渲染前预解析 `calc()` / `var()` 表达式，H.264 编码时强制偶数像素规避 iOS 录制失败，安全区域与 `dvh` 视口单位内建支持；iOS Safari 16.4+ 已验证。
 - **自适应缩放**：首次载入自动 fit-to-window，用户手动缩放后自动适配立即暂停，保持画布比例不变。
 - **本地草稿自动保存**：基于 IndexedDB（存储 base64 无 localStorage 配额限制），刷新页面后编辑内容仍可恢复。
-- **项目文件保存 / 载入**：JSON 格式，完整还原素材、模板、参数与配色；也可读取旧版 Reeden payload。
-- **撤销 / 重做**：支持键盘快捷键，连续编辑（颜色、参数、拖拽）合并为一次历史操作。
+- **项目文件保存 / 载入**：JSON 格式，完整还原素材、模板、参数、配色与导出设置；也可读取旧版 Reeden payload，载入时对异常字段做类型校验与兜底。
+- **撤销 / 重做**：基于独立历史栈，连续编辑（颜色、参数、拖拽）在 700ms 内合并为一次操作，最多保留 80 步。
+- **键盘与无障碍**：悬浮预览缩放手柄可聚焦后用方向键调整大小（按住 Shift 加速），颜色选择器与图标按钮补齐 `aria-label` 与键盘焦点样式。
 - **响应式界面**：移动端提供「设置 / 预览」分栏切换，悬浮预览在窄屏自动隐藏以避免遮挡。
 
 ## 技术栈
@@ -82,7 +83,7 @@
 | 字体子集化 | HarfBuzz WASM（`harfbuzz-subset.wasm`，仅在导出用到自定义字体时按需加载） |
 | 视频编码 | WebCodecs `VideoEncoder` → H.264 MP4 + `mp4-muxer` 封装；MediaRecorder 作为回退 |
 | 单文件产物 | `vite-plugin-singlefile`（构建为可直接双击打开的 HTML） |
-| 测试（预留） | Playwright 1.65（devDependency，尚未接入测试脚本） |
+| 单元测试 | Vitest 5（`npm test`，覆盖项目 JSON 读写、历史栈、导出辅助函数） |
 
 ## 版本要求
 
@@ -118,6 +119,14 @@ npm run build
 ```bash
 npm run preview
 ```
+
+### 运行单元测试
+
+```bash
+npm test
+```
+
+使用 Vitest 运行 `tests/` 下的单元测试（项目文件读写与校验、撤销历史栈、导出辅助函数等）。
 
 ## 使用说明
 
@@ -189,7 +198,7 @@ npm run preview
 ### 项目文件与草稿
 
 - **草稿**：编辑内容自动保存到浏览器 IndexedDB，刷新后自动恢复；「项目」对话框可清空草稿。
-- **项目文件**：保存为 JSON，包含素材、模板、参数与配色，可跨设备完整恢复（不包含草稿状态）。
+- **项目文件**：保存为 JSON，包含素材、模板、参数、配色与**导出设置**（PNG 宽度、视频时长 / 帧率 / 清晰度、批量格式），可跨设备完整恢复（不包含草稿状态）。载入时会对字段做类型校验，异常值回退到合法范围。
 - **导入模板可移植**：若使用了导入的 Reeden 模板，其 HTML 原文与分组 / 来源元数据会一并内嵌进项目文件，换设备载入项目即可恢复，无需重新导入模板。
 - **全部重置**：在「项目」对话框的「全部重置」按钮可一键清空素材、参数、配色与本机草稿，恢复到初始状态。按钮带有 4 秒二次确认，且重置后仍可通过撤销找回操作。
 
@@ -202,6 +211,7 @@ npm run preview
 | `Esc` | 关闭弹窗或颜色选择器 |
 | 主预览滚轮 | 缩放 |
 | 主预览拖拽 | 移动画布 |
+| 悬浮预览缩放手柄聚焦后按方向键 | 调整悬浮预览大小（Shift 加速） |
 
 ## 数据格式示例
 
@@ -305,6 +315,13 @@ npm run preview
   "urlText": "",
   "sharer": "",
   "tone": "light",
+  "exportSettings": {
+    "pngWidth": 1280,
+    "videoDuration": 4,
+    "videoFps": 24,
+    "videoQuality": 1.5,
+    "batchFormat": "images"
+  },
   "shots": [],
   "templateHtml": null,
   "templateData": null,
@@ -342,9 +359,10 @@ liubai-studio/
 │   │   └── dictionary.ts            # 中文源文案到英文的映射表
 │   ├── hooks/
 │   │   ├── useStudio.ts             # 核心状态与业务逻辑（含 resetAll）
-│   │   ├── useHistory.ts            # 撤销 / 重做
+│   │   ├── useHistory.ts            # 撤销 / 重做的 React 桥接（历史栈在 lib/history.ts）
 │   │   └── useUiTheme.ts            # 界面明暗主题（浅色 / 深色 / 跟随系统）
 │   ├── lib/
+│   │   ├── history.ts               # 框架无关的撤销 / 重做历史栈（700ms 合并、80 步上限）
 │   │   ├── exporter.ts              # PNG / 视频 / 批量 ZIP 导出（WebCodecs + MediaRecorder 双引擎，支持取消）
 │   │   ├── fontSubset.ts            # 导出时按需裁剪字体（HarfBuzz WASM）
 │   │   ├── harfbuzz-subset.wasm     # 字体子集化 WASM 模块
@@ -366,6 +384,7 @@ liubai-studio/
 ├── vite.config.ts                   # Vite 配置（Tailwind v4 + singlefile）
 ├── tsconfig.json                    # TypeScript 配置（严格模式）
 ├── components.json                  # 组件配置（shadcn 风格，基于 Base UI）
+├── tests/                           # Vitest 单元测试（exporter / history / project）
 └── package.json
 ```
 
@@ -434,15 +453,25 @@ iOS 26+ 的 MediaRecorder MP4 接口存在已知的冻结问题，这正是新�
 **Q：「自动分组」的三种方式有什么区别？**
 模板面板「自动分组」右侧箭头可切换分组依据：**内置名称**优先用模板自带的 `reeden-template-group`，其次模板类型，再回退名称前缀；**导入文件夹名称**用导入时所在文件夹名（仅文件夹导入有效）；**文件名**用去掉扩展名的 HTML 文件名。选择后立即对当前组重新分组。
 
+**Q：导出设置会被保存吗？**
+会。PNG 宽度、视频时长 / 帧率 / 清晰度以及批量导出格式都会写入项目文件（`exportSettings` 字段）；载入项目时自动恢复，且超出滑块范围的异常值会被夹到合法区间（例如宽度 640–3840、帧率 12–30）。
+
+**Q：载入项目文件提示「不是本工具的项目文件」？**
+说明该 JSON 的 `app` 字段不是 `liubai-screenshot-studio`，也不是旧版 Reeden payload。请确认导入的是本工具「项目」对话框导出的文件；格式无关的普通 JSON（如配色文件）应走「配色」面板导入。
+
+**Q：撤销为什么有时一次退很多步？**
+这是有意的合并策略：同一字段的连续编辑（打字、拖动滑杆）在 700ms 内视为一次手势，撤销会直接回到手势开始前的状态；不同字段或间隔超过 700ms 的编辑则各自保留一步。
+
 ## 贡献指南
 
 欢迎提交 Issue 与 Pull Request。
 
 1. Fork 本仓库并创建功能分支：`git checkout -b feat/your-feature`。
 2. 遵循现有代码风格，保持 TypeScript 严格模式通过。
-3. 提交前运行 `npm run build`，确保类型检查与构建均通过。
-4. 提交清晰的 commit 信息（本项目采用 Conventional Commits 风格）。
-5. 发起 Pull Request 并描述改动目的与影响范围。
+3. 提交前运行 `npm test` 与 `npm run build`，确保单元测试、类型检查与构建均通过。
+4. 新增或修改核心逻辑时，请在 `tests/` 下补充对应单元测试。
+5. 提交清晰的 commit 信息（本项目采用 Conventional Commits 风格）。
+6. 发起 Pull Request 并描述改动目的与影响范围。
 
 ## 许可证
 

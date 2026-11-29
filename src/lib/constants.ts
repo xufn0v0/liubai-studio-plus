@@ -1,7 +1,7 @@
 export const PAGE_NAME: Record<string, string> = {
   home: "首页",
   bookshelf: "书架",
-  bookshelfCategory: "分类",
+  bookshelfCategory: "书架分类",
   reader: "阅读页",
   statistics: "统计",
   profile: "我的",

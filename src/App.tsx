@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from "react"
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import {
   ChevronDownIcon,
@@ -137,7 +137,23 @@ function Studio() {
     }
     setResetArmed(false)
   }
+  useEffect(() => disarmReset, [])
   const { refs, actions } = studio
+
+  const onGripKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const step = event.shiftKey ? 40 : 16
+    const deltas: Record<string, [number, number]> = {
+      ArrowLeft: [-step, 0],
+      ArrowRight: [step, 0],
+      ArrowUp: [0, -step],
+      ArrowDown: [0, step],
+    }
+    const delta = deltas[event.key]
+    if (!delta) return
+    event.preventDefault()
+    event.stopPropagation()
+    actions.resizeFloatBy(delta[0], delta[1])
+  }
 
   const groupedParams = useMemo<ParamGroup[]>(() => {
     const groups: ParamGroup[] = []
@@ -152,7 +168,7 @@ function Studio() {
       group.items.push(param)
     })
     return groups
-  }, [studio.currentTpl, studio.params, language])
+  }, [studio.currentTpl, language])
 
   const brandIcon = useMemo(() => {
     const href = document.querySelector<HTMLLinkElement>('link[rel="icon"]')?.href
@@ -187,8 +203,8 @@ function Studio() {
             variant="outline"
             className="w-9 px-0 font-mono text-xs"
             onClick={toggleLanguage}
-            title={language === "zh" ? "Switch to English" : "切换到中文"}
-            aria-label={language === "zh" ? "Switch to English" : "切换到中文"}
+            title={t(language === "zh" ? "切换到英文" : "切换到中文")}
+            aria-label={t(language === "zh" ? "切换到英文" : "切换到中文")}
           >
             {language === "zh" ? "中" : "EN"}
           </Button>
@@ -419,6 +435,7 @@ function Studio() {
                   size="icon-xs"
                   onClick={() => actions.zoomFloatBy(-1)}
                   title={t("缩小（滚轮）")}
+                  aria-label={t("缩小（滚轮）")}
                 >
                   <MinusIcon />
                 </Button>
@@ -427,6 +444,7 @@ function Studio() {
                   size="icon-xs"
                   onClick={() => actions.zoomFloatBy(1)}
                   title={t("放大（滚轮）")}
+                  aria-label={t("放大（滚轮）")}
                 >
                   <PlusIcon />
                 </Button>
@@ -435,6 +453,7 @@ function Studio() {
                   size="icon-xs"
                   onClick={() => studio.setFloatMin(!studio.floatMin)}
                   title={t("最小化")}
+                  aria-label={t("最小化")}
                 >
                   —
                 </Button>
@@ -443,6 +462,7 @@ function Studio() {
                   size="icon-xs"
                   onClick={() => studio.setFloatBig(!studio.floatBig)}
                   title={t(studio.floatBig ? "还原" : "全屏")}
+                  aria-label={t(studio.floatBig ? "还原" : "全屏")}
                 >
                   ⤢
                 </Button>
@@ -451,6 +471,7 @@ function Studio() {
                   size="icon-xs"
                   onClick={() => actions.openFloat(false)}
                   title={t("关闭")}
+                  aria-label={t("关闭")}
                 >
                   ×
                 </Button>
@@ -461,7 +482,15 @@ function Studio() {
                 <iframe ref={refs.floatPreview} title={t("悬浮预览")} className="block border-0" />
               </div>
             </div>
-            <div ref={refs.floatGrip} className="float-grip" title={t("拖拽调整窗口大小")} />
+            <div
+              ref={refs.floatGrip}
+              className="float-grip"
+              role="separator"
+              tabIndex={0}
+              aria-label={t("拖拽调整窗口大小，也可用方向键调整，按住 Shift 加速")}
+              title={t("拖拽调整窗口大小")}
+              onKeyDown={onGripKeyDown}
+            />
           </div>
 
           <div ref={refs.snapLeft} className="snap-line left" data-on="false" />
@@ -558,7 +587,7 @@ function Studio() {
 
               <HelpSection title={t("4 · 预览与编辑")}>
                 <li>{t("主预览滚轮缩放、按住拖拽平移；「适应窗口」会重置缩放与位置。")}</li>
-                <li>{t("悬浮预览可拖动标题栏移动、拖右下角调整大小、滚轮缩放，并支持最小化与全屏。")}</li>
+                <li>{t("悬浮预览可拖动标题栏移动、拖右下角调整大小（聚焦后可用方向键，Shift 加速）、滚轮缩放，并支持最小化与全屏。")}</li>
                 <li>{t("撤销 / 重做按钮，或按 Ctrl/Cmd+Z、Ctrl/Cmd+Shift+Z（也可按 Ctrl+Y）。")}</li>
                 <li>{t("「模板参数」可上传本地字体：标题字体在「图文排版」组，水印字体在「水印与质感」组开启水印后上传；水印字体留空时跟随标题字体。")}</li>
                 <li>{t("编辑内容自动存为本机草稿，刷新后可继续；项目对话框可保存或载入 JSON 项目，也可全部重置。")}</li>

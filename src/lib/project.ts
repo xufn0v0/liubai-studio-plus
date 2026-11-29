@@ -2,6 +2,7 @@ import { tr } from "@/i18n"
 import { COLOR_LABELS } from "./constants"
 import type { ColorKey, Colors } from "./constants"
 import type {
+  ExportSettings,
   ImportedTemplateRecord,
   ParamValues,
   ProjectFile,
@@ -21,6 +22,7 @@ export function projectJson(data: {
   meta: ThemeMeta
   tone: Tone
   shots: Shot[]
+  exportSettings?: ExportSettings
 }): ProjectFile {
   return {
     app: "liubai-screenshot-studio",
@@ -49,6 +51,7 @@ export function projectJson(data: {
     urlText: data.meta.urlText,
     sharer: data.meta.sharer,
     tone: data.tone,
+    exportSettings: data.exportSettings,
     shots: data.shots.map((shot) => ({
       data: shot.data,
       width: shot.width,
@@ -71,6 +74,21 @@ export interface LoadedProject {
   meta: ThemeMeta
   tone: Tone
   shots: Shot[]
+  exportSettings?: ExportSettings
+}
+
+function plainObject(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value)
+}
+
+function paramValue(value: unknown): string | number | boolean | undefined {
+  if (typeof value === "string" || typeof value === "boolean") return value
+  if (typeof value === "number" && Number.isFinite(value)) return value
+  return undefined
+}
+
+function stringValue(value: unknown, fallback = ""): string {
+  return typeof value === "string" ? value : fallback
 }
 
 export function loadProject(value: unknown, nextId: () => string): LoadedProject {
@@ -82,43 +100,60 @@ export function loadProject(value: unknown, nextId: () => string): LoadedProject
     template?: string
   }
 
+  if (!plainObject(raw)) {
+    throw new Error(tr("不是本工具的项目文件"))
+  }
+
   if (!raw || raw.app !== "liubai-screenshot-studio") {
     if (raw?.payload) {
+      const legacyColors = plainObject(raw.payload.theme?.colors) ? raw.payload.theme?.colors : {}
       raw = {
         app: "liubai-screenshot-studio",
-        template: raw.template,
+        template: typeof raw.template === "string" ? raw.template : undefined,
         params: {},
         colors: {
-          backgroundColor: raw.payload.theme?.colors?.background || "",
-          foregroundColor: raw.payload.theme?.colors?.foreground || "",
-          primaryColor: raw.payload.theme?.colors?.primary || "",
+          backgroundColor: stringValue(legacyColors?.background),
+          foregroundColor: stringValue(legacyColors?.foreground),
+          primaryColor: stringValue(legacyColors?.primary),
         } as Colors,
-        themeName: raw.payload.theme?.name || "",
+        themeName: stringValue(raw.payload.theme?.name),
         themeDesc: "",
         themeAuthor: "",
         urlText: "",
         sharer: "",
         tone: "light",
-        shots: (raw.payload.screens || []).map((screen) => ({
-          data: screen.image,
-          width: screen.width,
-          height: screen.height,
-          label: screen.label,
-        })),
+        shots: (Array.isArray(raw.payload.screens) ? raw.payload.screens : [])
+          .filter((screen) => plainObject(screen) && typeof screen.image === "string")
+          .map((screen) => ({
+            data: screen.image,
+            width: typeof screen.width === "number" && Number.isFinite(screen.width) ? screen.width : 0,
+            height: typeof screen.height === "number" && Number.isFinite(screen.height) ? screen.height : 0,
+            label: stringValue(screen.label),
+          })),
       }
     } else {
       throw new Error(tr("不是本工具的项目文件"))
     }
   }
 
-  const colors = { ...(raw.colors || {}) } as Colors
+  const colors = { ...(plainObject(raw.colors) ? raw.colors : {}) } as Colors
   ;(Object.keys(COLOR_LABELS) as ColorKey[]).forEach((key) => {
-    if (colors[key]) colors[key] = colors[key]
+    const value = colors[key]
+    if (typeof value !== "string") delete colors[key]
   })
+
+  const params: ParamValues = plainObject(raw.params)
+    ? Object.fromEntries(
+        Object.entries(raw.params).flatMap(([key, value]) => {
+          const checked = paramValue(value)
+          return checked === undefined ? [] : [[key, checked] as const]
+        }),
+      )
+    : {}
 
   const importedTemplates = Array.isArray(raw.importedTemplates)
     ? raw.importedTemplates.flatMap((item): ImportedTemplateRecord[] => {
-        if (!item || typeof item.html !== "string") return []
+        if (!plainObject(item) || typeof item.html !== "string") return []
         return [{
           key: typeof item.key === "string" ? item.key : "",
           html: item.html,
@@ -133,31 +168,51 @@ export function loadProject(value: unknown, nextId: () => string): LoadedProject
       })
     : undefined
 
+  const exportSettings: ExportSettings | undefined = (() => {
+    const value = raw.exportSettings
+    if (!plainObject(value)) return undefined
+    const num = (input: unknown, fallback: number, min: number, max: number) =>
+      typeof input === "number" && Number.isFinite(input) ? Math.min(max, Math.max(min, input)) : fallback
+    const format = value.batchFormat
+    return {
+      // Keep the accepted range identical to the export panel sliders so a
+      // saved project never comes back with a value the UI cannot display.
+      pngWidth: num(value.pngWidth, 1280, 640, 3840),
+      videoDuration: num(value.videoDuration, 4, 1, 10),
+      videoFps: num(value.videoFps, 24, 12, 30),
+      videoQuality: num(value.videoQuality, 1.5, 1, 1.7),
+      batchFormat: format === "images" || format === "videos" || format === "both" ? format : "images",
+    }
+  })()
+
   return {
-    templateKey: raw.template || null,
-    templateHtml: typeof raw.templateHtml === "string" ? raw.templateHtml : undefined,
-    templateData: raw.templateData && typeof raw.templateData === "object" ? raw.templateData : undefined,
+    templateKey: stringValue(raw.template) || null,
+    templateHtml: stringValue(raw.templateHtml) || undefined,
+    templateData: plainObject(raw.templateData) ? raw.templateData : undefined,
     importedTemplates,
-    params: raw.params || {},
+    params,
     colors,
     tone: raw.tone === "dark" ? "dark" : "light",
+    exportSettings,
     meta: {
-      name: raw.themeName || "",
-      description: raw.themeDesc || "",
-      author: raw.themeAuthor || "",
-      urlText: raw.urlText || "",
-      sharer: raw.sharer || "",
+      name: stringValue(raw.themeName),
+      description: stringValue(raw.themeDesc),
+      author: stringValue(raw.themeAuthor),
+      urlText: stringValue(raw.urlText),
+      sharer: stringValue(raw.sharer),
     },
-    shots: (raw.shots || []).map((shot) => ({
-      id: nextId(),
-      data: shot.data,
-      width: shot.width,
-      height: shot.height,
-      label: shot.label || tr("截图"),
-      caption: shot.caption || "",
-      page: shot.page || "photo",
-      pageSet: shot.pageSet || false,
-      darkMode: shot.darkMode,
-    })) as Shot[],
+    shots: (Array.isArray(raw.shots) ? (raw.shots as unknown[]) : [])
+      .filter((shot): shot is Record<string, unknown> => plainObject(shot) && typeof shot.data === "string")
+      .map((shot) => ({
+        id: nextId(),
+        data: shot.data as string,
+        width: typeof shot.width === "number" && Number.isFinite(shot.width) ? shot.width : 0,
+        height: typeof shot.height === "number" && Number.isFinite(shot.height) ? shot.height : 0,
+        label: stringValue(shot.label, tr("截图")),
+        caption: stringValue(shot.caption),
+        page: stringValue(shot.page, "photo"),
+        pageSet: typeof shot.pageSet === "boolean" ? shot.pageSet : false,
+        darkMode: typeof shot.darkMode === "boolean" ? shot.darkMode : undefined,
+      })) as Shot[],
   }
 }

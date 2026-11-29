@@ -191,18 +191,20 @@ function afterPaint(frames: number, fallbackMs: number) {
   return new Promise<void>((resolve) => {
     let remaining = frames
     let done = false
-    const finish = () => {
+    const timer = setTimeout(finish, fallbackMs)
+    function finish() {
       if (done) return
       done = true
+      window.clearTimeout(timer)
       resolve()
     }
     const tick = () => {
+      if (done) return
       remaining -= 1
       if (remaining <= 0) finish()
       else requestAnimationFrame(tick)
     }
     requestAnimationFrame(tick)
-    setTimeout(finish, fallbackMs)
   })
 }
 
@@ -278,15 +280,26 @@ export function downloadBlob(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 60_000)
 }
 
-// FNV-1a over the base64 payload. Using data.length alone as the cache key
-// collides whenever two different images happen to encode to the same length,
-// which silently swaps one shot's thumbnail for another during video export.
+// FNV-1a over a sampled base64 payload. Hashing the whole multi-megabyte
+// string on every cache lookup cost more than the thumbnail work itself;
+// sampling the head, tail and evenly spaced middle keeps collisions unlikely
+// (length is part of the cache key too) while staying O(1) per call.
 function hashData(data: string) {
   let hash = 2166136261
-  for (let i = 0; i < data.length; i++) {
-    hash ^= data.charCodeAt(i)
+  const mix = (index: number) => {
+    hash ^= data.charCodeAt(index)
     hash = Math.imul(hash, 16777619)
   }
+  const sample = 256
+  const length = data.length
+  for (let i = 0; i < Math.min(sample, length); i++) mix(i)
+  const middleStart = sample
+  const middleEnd = Math.max(sample, length - sample)
+  if (middleEnd > middleStart) {
+    const step = Math.max(1, Math.floor((middleEnd - middleStart) / sample))
+    for (let i = middleStart; i < middleEnd; i += step) mix(i)
+  }
+  for (let i = middleEnd; i < length; i++) mix(i)
   return (hash >>> 0).toString(36)
 }
 
@@ -444,6 +457,11 @@ function cloneCaptureNode(
   // uploading a custom font changes --title/--sans/--mono on the poster, and a
   // stale cache would otherwise bake the previous font into every export.
   const fontVars = (target as HTMLElement).style.cssText
+  // Root-level custom properties (--poster-r, --shot-r, --bd, --gop, masks …)
+  // are serialized into cache.vars and pinned onto the detached <html>. They
+  // must be part of the key, or changes to radius/border/glass settings keep
+  // reusing the first captured stylesheet and export stale artwork.
+  const rootVars = root.getAttribute("style") || ""
   const cacheKey = [
     templateKey,
     root.getAttribute("data-param-shot-border") || "",
@@ -451,6 +469,7 @@ function cloneCaptureNode(
     softVar,
     cardShVar,
     fontVars,
+    rootVars,
   ].join("|")
 
   let cache = captureCache.get(cacheKey)
@@ -459,7 +478,7 @@ function cloneCaptureNode(
     doc.querySelectorAll("style").forEach((style) => {
       css += `${style.textContent}\n`
     })
-    cache = { css: resolveCssCalc(css, root, target as HTMLElement), vars: root.getAttribute("style") || "" }
+    cache = { css: resolveCssCalc(css, root, target as HTMLElement), vars: rootVars }
     cacheSet(captureCache, cacheKey, cache, CACHE_LIMIT)
   }
 
@@ -506,21 +525,28 @@ function serializeToSvg(el: Element, width: number, height: number) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><foreignObject width="${width}" height="${height}">${xml}</foreignObject></svg>`
 }
 
-function svgToCanvas(svg: string, width: number, height: number) {
+function svgToCanvas(svg: string, width: number, height: number, signal?: AbortSignal) {
   return new Promise<HTMLCanvasElement>((resolve, reject) => {
     const url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
     const image = new Image()
     let done = false
-    const timer = setTimeout(() => {
-      if (!done) {
-        done = true
-        reject(new Error(tr("光栅化超时")))
-      }
-    }, 8000)
-    image.onload = () => {
+    let timer = 0
+    const finish = (error?: Error, canvas?: HTMLCanvasElement) => {
       if (done) return
       done = true
-      clearTimeout(timer)
+      window.clearTimeout(timer)
+      signal?.removeEventListener("abort", onAbort)
+      if (error) reject(error)
+      else resolve(canvas!)
+    }
+    const onAbort = () => finish(new ExportCancelled())
+    signal?.addEventListener("abort", onAbort, { once: true })
+    if (signal?.aborted) {
+      onAbort()
+      return
+    }
+    timer = window.setTimeout(() => finish(new Error(tr("光栅化超时"))), 8000)
+    image.onload = () => {
       try {
         const canvas = document.createElement("canvas")
         canvas.width = width
@@ -530,17 +556,12 @@ function svgToCanvas(svg: string, width: number, height: number) {
         context.fillStyle = "#ffffff"
         context.fillRect(0, 0, width, height)
         context.drawImage(image, 0, 0, width, height)
-        resolve(canvas)
+        finish(undefined, canvas)
       } catch (error) {
-        reject(error)
+        finish(error as Error)
       }
     }
-    image.onerror = () => {
-      if (done) return
-      done = true
-      clearTimeout(timer)
-      reject(new Error(tr("光栅化失败（可能是滤镜或字体不受支持）")))
-    }
+    image.onerror = () => finish(new Error(tr("光栅化失败（可能是滤镜或字体不受支持）")))
     image.src = url
   })
 }
@@ -582,13 +603,16 @@ async function capturePngBlob(
   templateKey: string,
   targetWidth: number,
   render: () => void,
+  signal?: AbortSignal,
 ): Promise<{ blob: Blob; width: number; height: number }> {
   let info: CaptureInfo | null = null
   try {
+    throwIfCancelled(signal)
     info = cloneCaptureNode(preview, templateKey, render)
     const scale = targetWidth / info.width
     const svg = serializeToSvg(info.el, info.width, info.height)
-    const canvas = await svgToCanvas(svg, Math.round(info.width * scale), Math.round(info.height * scale))
+    const canvas = await svgToCanvas(svg, Math.round(info.width * scale), Math.round(info.height * scale), signal)
+    throwIfCancelled(signal)
     info.holder.remove()
     info = null
     const blob = await new Promise<Blob | null>((resolve) => {
@@ -609,7 +633,7 @@ export async function exportPng(options: PngOptions) {
 
   options.setStatus(tr("正在渲染…"))
   options.setProgress(0.2)
-  const { blob, width, height } = await capturePngBlob(preview, templateKey, targetWidth, renderNow)
+  const { blob, width, height } = await capturePngBlob(preview, templateKey, targetWidth, renderNow, options.signal)
   downloadBlob(blob, exportName(title, ".png"))
   options.setStatus(tr("PNG 已导出：{width} × {height}", { width, height }))
   options.toast(tr("PNG 已导出"))
@@ -664,7 +688,7 @@ export async function exportBatchZip(options: BatchOptions) {
         // cloneCaptureNode because the DOM is already showing this batch.
         renderGroup(group)
         await afterPaint(2, 60)
-        const { blob } = await capturePngBlob(preview, template.key, targetWidth, () => {})
+        const { blob } = await capturePngBlob(preview, template.key, targetWidth, () => {}, options.signal)
         files.push({ name: exportName(title, `${suffix}.png`), data: blob })
         pngCount += 1
         step += 1
@@ -763,6 +787,11 @@ async function recordVideoOnce(
   win.ReedenShareTemplate.render(options.buildPayload(true, used))
   await afterPaint(2, 300)
 
+  // Declared outside the try so the outer finally can always release them,
+  // including when the frame loop throws ExportCancelled.
+  let encoder: VideoEncoder | null = null
+  let stream: MediaStream | null = null
+  let recorder: MediaRecorder | null = null
   let info: CaptureInfo | null = null
   try {
     info = cloneCaptureNode(preview, template.key, () => {})
@@ -784,14 +813,11 @@ async function recordVideoOnce(
     // WebCodecs: encode every rendered frame directly into an MP4 muxer. No
     // captureStream and no wall-clock waiting, so it works on iOS Safari and
     // finishes as fast as frames can be rasterized.
-    let encoder: VideoEncoder | null = null
     let muxTarget: ArrayBufferTarget | null = null
     let muxer: Muxer<ArrayBufferTarget> | null = null
     let encoderError: Error | null = null
 
     // --- MediaRecorder fallback --------------------------------------------
-    let stream: MediaStream | null = null
-    let recorder: MediaRecorder | null = null
     let chunks: Blob[] = []
     let stopped: Promise<void> | null = null
     let manualPush = false
@@ -896,7 +922,12 @@ async function recordVideoOnce(
         frame = cloneCaptureNode(preview, template.key, () => {})
         const svg = serializeToSvg(frame.el, frame.width, frame.height)
         try {
-          const rendered = await svgToCanvas(svg, Math.round(frame.width * scale), Math.round(frame.height * scale))
+          const rendered = await svgToCanvas(
+            svg,
+            Math.round(frame.width * scale),
+            Math.round(frame.height * scale),
+            options.signal,
+          )
           // Draw over the previous frame instead of clearing to white: a failed
           // or in-flight rasterization must never expose a blank frame.
           context.drawImage(rendered, 0, 0, canvas.width, canvas.height)
@@ -914,8 +945,14 @@ async function recordVideoOnce(
               videoFrame.close()
             }
             // Keep the encode queue bounded so long clips do not balloon memory.
+            // Still honour cancellation and a hard ceiling: a stalled encoder
+            // must not trap the export loop with an unstoppable timer chain.
+            let waited = 0
             while (encoder.encodeQueueSize > 12) {
+              throwIfCancelled(options.signal)
               await new Promise((resolve) => setTimeout(resolve, 8))
+              waited += 8
+              if (waited > 5000) failEncode(new Error(tr("视频编码排队超时")))
             }
           } else {
             if (!recordingStarted) {
@@ -992,6 +1029,17 @@ async function recordVideoOnce(
       failures,
     }
   } finally {
+    // Always release hardware/video resources, including on cancellation.
+    // iOS allows only a few simultaneous VideoToolbox sessions; a leaked one
+    // breaks subsequent exports and the MediaRecorder fallback.
+    try { encoder?.close() } catch { /* already closed */ }
+    encoder = null
+    try { stream?.getTracks().forEach((item) => item.stop()) } catch { /* already stopped */ }
+    stream = null
+    try {
+      if (recorder && recorder.state !== "inactive") recorder.stop()
+    } catch { /* already stopped */ }
+    recorder = null
     info?.holder.remove()
     try {
       win.Reeden?.seekAnimation?.(0)
